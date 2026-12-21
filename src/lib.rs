@@ -1,13 +1,16 @@
 //! value model, ext-json codec and crypto primitives of the Primebrick fabric
 //!
-//! Baseline scaffold RS-W00 — domain lands surface-per-surface against the
-//! conformance harness, never before its spec exists.
+//! Surfaces land slice-per-slice against the conformance harness — RS-W02
+//! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn baseline_scaffold_compiles() {
-        // non-vacuous baseline: the crate exists, compiles and links a test binary.
-        assert!(!env!("CARGO_PKG_NAME").is_empty());
-    }
-}
+pub mod error;
+pub mod generated;
+pub mod value;
+
+pub use error::ExtJsonError;
+pub use generated::ext_json::{ext_json_parse, ext_json_stringify};
+pub use value::{OrderedObject, Value};
+
+/// The unscaled-magnitude type of wire integers is part of the public
+/// surface — re-exported so consumers never need their own pin.
+pub use num_bigint::BigInt;
