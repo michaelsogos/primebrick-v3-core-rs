@@ -19,7 +19,9 @@
 //! cs lane shape, where the support types live inside the generated file.
 
 use num_bigint::BigInt;
+use primebrick_decimal::Decimal;
 use std::fmt;
+use time::OffsetDateTime;
 
 // ════════════════════════ support — deterministic template ════════════════════════
 
@@ -89,7 +91,12 @@ impl FromIterator<(String, Value)> for OrderedObject {
     }
 }
 
-/// A wire value — closed over the seven ext-json kinds.
+/// A wire value — closed over the seven base ext-json kinds plus the four
+/// semantic kinds of the fabric value space (D-RS8). Deserialization from
+/// wire produces ONLY the base seven — decimal/instant/bytes/vector enter
+/// via PG hydration or explicit construction, exactly as in TypeScript
+/// where they enter as class instances. Serialization degrades them into
+/// base kinds per the contract-pinned wire shape (see [`Value::to_wire`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -101,6 +108,20 @@ pub enum Value {
     Str(String),
     Array(Vec<Value>),
     Object(OrderedObject),
+    /// Arbitrary-precision decimal — the semantic type of primebrick-decimal.
+    /// Wire degradation: self-describing `"12.3400d"` suffixed string.
+    Decimal(Decimal),
+    /// UTC instant. Wire degradation: ISO-8601 string in the JS toISOString
+    /// shape — millisecond precision, Z suffix.
+    Instant(OffsetDateTime),
+    /// Raw bytes (bytea). Wire degradation: index-keyed object with plain
+    /// number values — the plain-JSON object shape of a byte array.
+    Bytes(Vec<u8>),
+    /// pgvector embedding — f64 elements mirroring the JavaScript number
+    /// value space exactly (cs lane precedent: System.Double — never the
+    /// f32 quantization of the storage format). Wire degradation: erased
+    /// plain array of numbers.
+    Vector(Vec<f64>),
 }
 
 impl Value {
@@ -160,6 +181,58 @@ impl Value {
             _ => None,
         }
     }
+
+    /// The wire degradation (D-RS8): semantic kinds collapse into base
+    /// kinds replicating the plain-JSON object shape the fabric contract
+    /// pins in golden type-mapping (`wire/decimal-self-describing`,
+    /// `wire/vector-erased-array`, `wire/bytea-degraded-object`) — decimal
+    /// self-describes, vector erases to a plain array, bytea degrades to
+    /// an index-keyed object of plain numbers, instant renders ISO-millis.
+    /// Base kinds pass through unchanged; the transform recurses into
+    /// arrays and objects. This is NOT the ext-json parse roundtrip —
+    /// byte values stay plain numbers here, where a re-parse would type
+    /// integer tokens as bigint by the codec contract.
+    pub fn to_wire(&self) -> Value {
+        match self {
+            Self::Decimal(d) => Value::Str(format!("{d}d")),
+            Self::Instant(t) => Value::Str(instant_iso_millis(t)),
+            Self::Bytes(bytes) => {
+                let mut obj = OrderedObject::new();
+                for (i, b) in bytes.iter().enumerate() {
+                    obj.insert(i.to_string(), Value::Number(f64::from(*b)));
+                }
+                Value::Object(obj)
+            }
+            Self::Vector(v) => Value::Array(v.iter().map(|x| Value::Number(*x)).collect()),
+            Self::Array(arr) => Value::Array(arr.iter().map(Value::to_wire).collect()),
+            Self::Object(obj) => {
+                let mut out = OrderedObject::new();
+                for (k, v) in obj.iter() {
+                    out.insert(k, v.to_wire());
+                }
+                Value::Object(out)
+            }
+            other => other.clone(),
+        }
+    }
+}
+
+/// ISO-8601 rendering in the exact JS `toISOString` shape — always
+/// millisecond precision (truncated toward zero, the micro-edge below
+/// golden coverage ledgered), always the Z suffix of the UTC-normalized
+/// instant.
+pub fn instant_iso_millis(t: &OffsetDateTime) -> String {
+    let utc = t.to_offset(time::UtcOffset::UTC);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        utc.year(),
+        utc.month() as u8,
+        utc.day(),
+        utc.hour(),
+        utc.minute(),
+        utc.second(),
+        utc.millisecond()
+    )
 }
 
 /// The ext-json contract violation error. The Display text carries the
@@ -704,6 +777,12 @@ pub fn ext_json_stringify(data: &Value, space: Option<u32>) -> String {
                     newline_indent(out, space, depth);
                 }
                 out.push('}');
+            }
+            // Semantic kinds serialize through their wire degradation —
+            // one mechanism, defined once on the value model (D-RS8), so
+            // the emitted bytes are the degraded tree by construction.
+            Value::Decimal(_) | Value::Instant(_) | Value::Bytes(_) | Value::Vector(_) => {
+                write_value(out, &v.to_wire(), space, depth);
             }
         }
     }

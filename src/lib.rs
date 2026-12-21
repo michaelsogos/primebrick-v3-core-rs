@@ -6,7 +6,7 @@
 pub mod generated;
 
 pub use generated::ext_json::{
-    ExtJsonError, OrderedObject, Value, ext_json_parse, ext_json_stringify,
+    ExtJsonError, OrderedObject, Value, ext_json_parse, ext_json_stringify, instant_iso_millis,
 };
 pub use generated::message_envelope::{
     ENVELOPE_MARKER, MessageEnvelope, MessageOpenError, OpenedEnvelope, is_envelope, open_envelope,
