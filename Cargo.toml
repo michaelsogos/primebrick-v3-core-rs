@@ -24,3 +24,11 @@ aes-gcm = "=0.11.1"
 hmac = "=0.13.0"
 sha2 = "=0.11.3"
 base64 = "=0.23.1"
+
+# RS-W04 admission (plan §8.3 register — candidate pre-approved): `time` carries
+# the OffsetDateTime of the Instant value variant (timestamptz/date/timestamp
+# scope). primebrick-decimal is the semantic Decimal type of the value model —
+# the leaf crate of RS-W01, path-pinned inside the fabric workspace (transitive
+# pins committed in Cargo.lock like every other exact pin).
+time = "=0.3.55"
+primebrick-decimal = { path = "../primebrick-decimal-rs" }
