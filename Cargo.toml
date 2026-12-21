@@ -15,3 +15,12 @@ description = "value model, ext-json codec and crypto primitives of the Primebri
 # Number::toString — the serializer contract is byte-exact JS semantics.
 num-bigint = "=0.5.1"
 ryu-js = "=1.0.4"
+
+# RS-W03 admission (plan §8.3 register — probe-validated 2026-12-19): the
+# fabric-crypto wire primitives. aes-gcm is the AEAD engine (ct‖tag format
+# byte-exact by algorithm definition); hmac/sha2 the key-derivation chain;
+# base64 the wire encoding. hex is admitted testee-side (adapter input/output encoding), never in the product graph until a converted artifact needs it. Exact pins, zero ranges — doctrine.
+aes-gcm = "=0.11.1"
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
+base64 = "=0.23.1"

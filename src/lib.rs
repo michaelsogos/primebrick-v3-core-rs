@@ -8,6 +8,11 @@ pub mod generated;
 pub use generated::ext_json::{
     ExtJsonError, OrderedObject, Value, ext_json_parse, ext_json_stringify,
 };
+pub use generated::message_envelope::{
+    ENVELOPE_MARKER, MessageEnvelope, MessageOpenError, OpenedEnvelope, is_envelope, open_envelope,
+    rewrap_envelope, seal_envelope,
+};
+pub use generated::message_key_provider::derive_message_key;
 
 /// The unscaled-magnitude type of wire integers is part of the public
 /// surface — re-exported so consumers never need their own pin.

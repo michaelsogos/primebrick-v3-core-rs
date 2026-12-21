@@ -3,3 +3,5 @@
 //! fingerprint; the byte-identical verify gate is the regeneration contract.
 
 pub mod ext_json;
+pub mod message_envelope;
+pub mod message_key_provider;
