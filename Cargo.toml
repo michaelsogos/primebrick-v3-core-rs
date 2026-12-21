@@ -9,3 +9,9 @@ description = "value model, ext-json codec and crypto primitives of the Primebri
 
 # Dependency admission per-slice (plan §8.3) — exact pins only, never ranges.
 [dependencies]
+# RS-W02 admission: num-bigint was registered for "bigint wire/decimal" scope
+# slices RS-W01/02 — the Value model materializes wire integers as arbitrary
+# precision, exact by contract. ryu-js prints f64 byte-exact ECMAScript
+# Number::toString — the serializer contract is byte-exact JS semantics.
+num-bigint = "=0.5.1"
+ryu-js = "=1.0.4"
