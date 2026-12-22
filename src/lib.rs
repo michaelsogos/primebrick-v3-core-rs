@@ -4,6 +4,7 @@
 //! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
 pub mod generated;
+pub mod os_random;
 
 pub use generated::ext_json::{
     ExtJsonError, OrderedObject, Value, ext_json_parse, ext_json_stringify, instant_iso_millis,
