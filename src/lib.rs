@@ -4,6 +4,7 @@
 //! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
 pub mod generated;
+pub mod logger_format;
 pub mod nav_tree;
 pub mod os_random;
 
