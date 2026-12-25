@@ -19,3 +19,7 @@ pub use generated::message_key_provider::derive_message_key;
 /// The unscaled-magnitude type of wire integers is part of the public
 /// surface — re-exported so consumers never need their own pin.
 pub use num_bigint::BigInt;
+/// The instant type of `Value::Instant` is likewise public surface —
+/// consumers convert/hydrate instants without pinning time themselves
+/// (load-bearing: sdk-rs export helpers consume it).
+pub use time::OffsetDateTime;
