@@ -3,6 +3,7 @@
 //! Surfaces land slice-per-slice against the conformance harness — RS-W02
 //! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
+pub mod field_validation;
 pub mod generated;
 pub mod logger_format;
 pub mod nav_tree;
