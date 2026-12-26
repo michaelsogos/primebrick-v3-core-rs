@@ -7,6 +7,7 @@ pub mod generated;
 pub mod logger_format;
 pub mod nav_tree;
 pub mod os_random;
+pub mod sequence;
 
 pub use generated::ext_json::{
     ExtJsonError, OrderedObject, Value, ext_json_parse, ext_json_stringify, instant_iso_millis,
