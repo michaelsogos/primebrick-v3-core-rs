@@ -233,3 +233,414 @@ pub fn parse_sequence_pattern(source: &str) -> Result<ParsedPattern, String> {
         sez_slots,
     })
 }
+
+// ---------------------------------------------------------------------------
+// RS-W41 — the rendering/period/directive machinery lands, same module as the
+// parse gate exactly like the reference (core/sequence.ts canonical home).
+// Zero I/O: the IANA tz probe is INJECTED — core never knows where zone truth
+// lives (dal-pg tzif.rs reads the system tzdb; the doctrine zero-IO of D-RS6
+// is preserved by construction).
+// ---------------------------------------------------------------------------
+
+/// Civil date/time parts of an instant resolved in a zone — the mirror of
+/// the Intl en-CA/h23 formatToParts decomposition. Computed OUTSIDE core
+/// (dal-pg tzif + time crate); core consumes the parts, never the zone db.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CivilParts {
+    pub year: i64,
+    pub month: u32,
+    pub day: u32,
+    pub hour24: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl CivilParts {
+    pub fn yy(&self) -> i64 {
+        self.year % 100
+    }
+    pub fn quarter(&self) -> u32 {
+        self.month.div_ceil(3)
+    }
+    pub fn hour12(&self) -> u32 {
+        let h = self.hour24 % 12;
+        if h == 0 { 12 } else { h }
+    }
+}
+
+fn pad2(n: i64) -> String {
+    format!("{n:02}")
+}
+
+fn valid_sez_value(v: &str) -> bool {
+    // ^[A-Za-z0-9][A-Za-z0-9_.\-/]*$ — hand-rolled, byte-exact acceptance.
+    let bytes = v.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'-' | b'/'))
+}
+
+/// Mirror of validateSequencePartitions — every used token requires its
+/// field; unused slots must NOT be supplied (a sez the pattern ignores
+/// would silently mis-key the counter). Error text byte-exact.
+pub fn validate_sequence_partitions<'a>(
+    pattern: &ParsedPattern,
+    partitions: &[(&'a str, &'a str)],
+) -> Result<(), String> {
+    for slot in &pattern.sez_slots {
+        let v = partitions.iter().find(|(k, _)| k == slot).map(|(_, v)| *v);
+        match v {
+            Some(v) if !v.is_empty() && valid_sez_value(v) => {}
+            _ => {
+                return Err(format!(
+                    "sequence partitions: {{{slot}}} requires field '{slot}' — non-empty, charset [A-Za-z0-9_./-]"
+                ));
+            }
+        }
+    }
+    for (k, _) in partitions {
+        if !SEZ_TOKENS.contains(k) {
+            return Err(format!("sequence partitions: unknown slot '{k}'"));
+        }
+        if !pattern.sez_slots.iter().any(|s| s == k) {
+            return Err(format!(
+                "sequence partitions: '{k}' supplied but the pattern has no {{{k}}} token"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Mirror of sequencePartitionKey — the FIXED 3-slot tuple joined with US
+/// (\x1f): unused slots empty, so a {sez3}-only pattern can never collide
+/// with a {sez}-only one — the slot position IS the identity.
+pub fn sequence_partition_key(partitions: &[(&str, &str)]) -> String {
+    SEZ_SLOT_ORDER
+        .iter()
+        .map(|slot| {
+            partitions
+                .iter()
+                .find(|(k, _)| k == slot)
+                .map(|(_, v)| *v)
+                .unwrap_or("")
+        })
+        .collect::<Vec<_>>()
+        .join("\x1f")
+}
+
+fn render_date_token(token: &str, p: &CivilParts) -> String {
+    match token {
+        "yyyy" => format!("{}", p.year),
+        "yy" => pad2(p.yy()),
+        "MM" => pad2(p.month as i64),
+        "dd" => pad2(p.day as i64),
+        _ => format!("Q{}", p.quarter()),
+    }
+}
+
+fn render_time_token(token: &str, p: &CivilParts) -> String {
+    match token {
+        "HH" => pad2(p.hour24 as i64),
+        "hh" => pad2(p.hour12() as i64),
+        "mm" => pad2(p.minute as i64),
+        _ => pad2(p.second as i64),
+    }
+}
+
+/// MIN-width zero-pad, never a max — a counter overflowing its width renders
+/// honestly: uniqueness beats aesthetics, always. The negative sign sits
+/// outside the padding (mirror of renderCounter).
+fn render_counter(width: u32, counter: i64) -> String {
+    let neg = counter < 0;
+    let magnitude = if neg { -counter } else { counter };
+    let digits = if width > 0 {
+        format!("{:0>width$}", magnitude, width = width as usize)
+    } else {
+        format!("{magnitude}")
+    };
+    if neg { format!("-{digits}") } else { digits }
+}
+
+/// Mirror of derivePeriodKey — the counter-identity key for period_kind at
+/// the business date's civil parts; "" for period-free patterns.
+pub fn derive_period_key(kind: &str, parts: &CivilParts) -> Result<String, String> {
+    Ok(match kind {
+        "none" => String::new(),
+        "year" => format!("{}", parts.year),
+        "quarter" => format!("{}-Q{}", parts.year, parts.quarter()),
+        "month" => format!("{}-{}", parts.year, pad2(parts.month as i64)),
+        "day" => format!(
+            "{}-{}-{}",
+            parts.year,
+            pad2(parts.month as i64),
+            pad2(parts.day as i64)
+        ),
+        other => return Err(format!("derive_period_key: unknown period kind {other}")),
+    })
+}
+
+/// Mirror of renderSequenceValue — interpolate ONE code. `parts` is the
+/// business date decomposition (never ambient); partitions carry the
+/// sezionale slots. Date/time segments with missing parts are a caller bug —
+/// the construction passes them whenever the pattern uses any date token.
+pub fn render_sequence_value(
+    pattern: &ParsedPattern,
+    counter: i64,
+    parts: Option<&CivilParts>,
+    partitions: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut out = String::new();
+    for seg in &pattern.segments {
+        match seg {
+            Segment::Literal(text) => out.push_str(text),
+            Segment::Counter { width } => out.push_str(&render_counter(*width, counter)),
+            Segment::Date { token } => {
+                let p = parts.ok_or("sequence render: date token without civil parts")?;
+                out.push_str(&render_date_token(token, p));
+            }
+            Segment::Time { token } => {
+                let p = parts.ok_or("sequence render: time token without civil parts")?;
+                out.push_str(&render_time_token(token, p));
+            }
+            Segment::Sez { slot } => {
+                let v = partitions.iter().find(|(k, _)| k == slot).map(|(_, v)| *v);
+                let Some(v) = v else {
+                    return Err(format!(
+                        "sequence render: {{{slot}}} used but no '{slot}' partition supplied"
+                    ));
+                };
+                out.push_str(v);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Mirror of renderSequenceRange — codes[i] = render(first + i*step). THE
+/// shared function: forecast display and in-transaction assignment use the
+/// same code path. count == 0 → [].
+pub fn render_sequence_range(
+    pattern: &ParsedPattern,
+    first: i64,
+    step: i64,
+    count: usize,
+    parts: Option<&CivilParts>,
+    partitions: &[(&str, &str)],
+) -> Result<Vec<String>, String> {
+    let mut codes = Vec::with_capacity(count);
+    for i in 0..count {
+        codes.push(render_sequence_value(
+            pattern,
+            first + i as i64 * step,
+            parts,
+            partitions,
+        )?);
+    }
+    Ok(codes)
+}
+
+fn uuid_shaped(text: &str) -> bool {
+    // ^[0-9a-fA-F]{8}-…{12}$ — hand-rolled, byte-exact.
+    let b = text.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, c) in b.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if *c != b'-' {
+                return false;
+            }
+        } else if !c.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+/// The parsed directive — mirror of parseSequenceDirective's three forms.
+/// ctx keys sez/sez2/sez3/at ride both object forms; the string form never
+/// carries ctx.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SequenceDirective {
+    pub selector: SeqSelector,
+    pub sez: Option<String>,
+    pub sez2: Option<String>,
+    pub sez3: Option<String>,
+    /// The business date, validated parseable at gate time — travels as the
+    /// wire ISO text exactly like the mirror (the consumer re-parses; the
+    /// acceptance probe is the same construction).
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeqSelector {
+    /// {"seq": "<uuid>"} or {"seq": {"uuid": …}} — select an existing row.
+    Uuid(String),
+    /// {"seq": {"pattern","step","start","tz"?}} — on-the-fly definition.
+    Def {
+        pattern: String,
+        step: i64,
+        start: i64,
+        tz: Option<String>,
+    },
+}
+
+/// Mirror of parseSequenceDirective (field-validation.ts:269) — the ONLY
+/// accepted wire shape for a sequence-bound column. None on any shape/decl
+/// violation — the caller emits the typed refusal. `tz_valid` is the IANA
+/// probe INJECTED by the caller (dal-pg tzif) — core never touches zone
+/// files (zero-IO doctrine D-RS6). `at_valid` probes the business-date
+/// acceptance — same injection seam, the instant grammar is the consumer's.
+pub fn parse_sequence_directive(
+    raw: &crate::Value,
+    tz_valid: &dyn Fn(&str) -> bool,
+    at_valid: &dyn Fn(&str) -> bool,
+) -> Option<SequenceDirective> {
+    use crate::Value;
+    let Value::Object(entries) = raw else {
+        return None;
+    };
+    if entries.len() != 1 {
+        return None;
+    }
+    let (k, seq) = entries.iter().next().unwrap();
+    if k != "seq" {
+        return None;
+    }
+    // {"seq": "<uuid>"} — the bare string form.
+    if let Value::Str(s) = seq {
+        if !uuid_shaped(s) {
+            return None;
+        }
+        return Some(SequenceDirective {
+            selector: SeqSelector::Uuid(s.clone()),
+            sez: None,
+            sez2: None,
+            sez3: None,
+            at: None,
+        });
+    }
+    let Value::Object(seq_entries) = seq else {
+        return None;
+    };
+    let get = |key: &str| -> Option<&Value> {
+        seq_entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    };
+    const CTX: [&str; 4] = ["sez", "sez2", "sez3", "at"];
+    let mut sez: Option<String> = None;
+    let mut sez2: Option<String> = None;
+    let mut sez3: Option<String> = None;
+    let mut at: Option<String> = None;
+    for key in CTX {
+        if let Some(v) = get(key) {
+            let Value::Str(text) = v else {
+                return None;
+            };
+            if text.is_empty() {
+                return None;
+            }
+            match key {
+                "sez" => sez = Some(text.clone()),
+                "sez2" => sez2 = Some(text.clone()),
+                "sez3" => sez3 = Some(text.clone()),
+                _ => at = Some(text.clone()),
+            }
+        }
+    }
+    if let Some(text) = &at
+        && !at_valid(text)
+    {
+        return None;
+    }
+    let base_keys: Vec<&str> = seq_entries
+        .iter()
+        .map(|(k, _)| k)
+        .filter(|k| !CTX.contains(k))
+        .collect();
+    // {"uuid": "…"} — select an existing sequence (uuid is the ONLY identity).
+    if base_keys == ["uuid"] {
+        let Some(Value::Str(u)) = get("uuid") else {
+            return None;
+        };
+        if !uuid_shaped(u) {
+            return None;
+        }
+        return Some(SequenceDirective {
+            selector: SeqSelector::Uuid(u.clone()),
+            sez,
+            sez2,
+            sez3,
+            at,
+        });
+    }
+    // {"pattern","step","start","tz"?} — on-the-fly definition, closed key set.
+    if !base_keys
+        .iter()
+        .all(|k| matches!(*k, "pattern" | "step" | "start" | "tz"))
+    {
+        return None;
+    }
+    let Some(Value::Str(pattern_src)) = get("pattern") else {
+        return None;
+    };
+    if pattern_src.is_empty() {
+        return None;
+    }
+    let Ok(parsed) = parse_sequence_pattern(pattern_src) else {
+        return None;
+    };
+    let step = match get("step") {
+        Some(Value::BigInt(i)) => i.to_string().parse::<i64>().ok()?,
+        Some(Value::Number(n)) if n.fract() == 0.0 && n.abs() < 9.0e15 => *n as i64,
+        _ => return None,
+    };
+    if step == 0 {
+        return None;
+    }
+    let start = match get("start") {
+        Some(Value::BigInt(i)) => i.to_string().parse::<i64>().ok()?,
+        Some(Value::Number(n)) if n.fract() == 0.0 && n.abs() < 9.0e15 => *n as i64,
+        _ => return None,
+    };
+    let tz = match get("tz") {
+        None | Some(Value::Null) => None,
+        Some(Value::Str(text)) => {
+            if !tz_valid(text) {
+                return None;
+            }
+            Some(text.clone())
+        }
+        _ => return None,
+    };
+    // Sez slots must match the pattern exactly — a missing slot or a surplus
+    // key mis-keys the counter silently.
+    let mut supplied: Vec<(&str, &str)> = Vec::new();
+    if let Some(v) = &sez {
+        supplied.push(("sez", v));
+    }
+    if let Some(v) = &sez2 {
+        supplied.push(("sez2", v));
+    }
+    if let Some(v) = &sez3 {
+        supplied.push(("sez3", v));
+    }
+    validate_sequence_partitions(&parsed, &supplied).ok()?;
+    Some(SequenceDirective {
+        selector: SeqSelector::Def {
+            pattern: pattern_src.clone(),
+            step,
+            start,
+            tz,
+        },
+        sez,
+        sez2,
+        sez3,
+        at,
+    })
+}
