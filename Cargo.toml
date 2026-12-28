@@ -32,3 +32,10 @@ base64 = "=0.23.1"
 # pins committed in Cargo.lock like every other exact pin).
 time = "=0.3.55"
 primebrick-decimal = { path = "../primebrick-decimal-rs" }
+
+# RS-W52 admission (plan §8.3 register): `regex` carries the format-vocabulary
+# grammars of field_validation (email/url/identifier-family/cron atoms — the
+# same predicates the TS reference writes as regex literals and the python port
+# compiles with `re`). Same exact pin the sdk-rs shell already vetted — one
+# version across the lane, zero ranges, transitive pins in Cargo.lock.
+regex = "=1.13.2"

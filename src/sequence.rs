@@ -595,9 +595,11 @@ pub fn parse_sequence_directive(
     let Ok(parsed) = parse_sequence_pattern(pattern_src) else {
         return None;
     };
+    // step/start are bigint-only exactly like the reference (typeof bigint —
+    // plain-JSON clients cannot express this form: the tagged codec carries
+    // the integer type). A wire `number` is refused even when integral-valued.
     let step = match get("step") {
         Some(Value::BigInt(i)) => i.to_string().parse::<i64>().ok()?,
-        Some(Value::Number(n)) if n.fract() == 0.0 && n.abs() < 9.0e15 => *n as i64,
         _ => return None,
     };
     if step == 0 {
@@ -605,7 +607,6 @@ pub fn parse_sequence_directive(
     }
     let start = match get("start") {
         Some(Value::BigInt(i)) => i.to_string().parse::<i64>().ok()?,
-        Some(Value::Number(n)) if n.fract() == 0.0 && n.abs() < 9.0e15 => *n as i64,
         _ => return None,
     };
     let tz = match get("tz") {
@@ -643,4 +644,111 @@ pub fn parse_sequence_directive(
         sez3,
         at,
     })
+}
+// ---------------------------------------------------------------------------
+// revive/grace spec grammar — mirror of the python port
+// (primebrick-v3-core-py/src/primebrick_core/sequence.py:429-479). The closed
+// wire formats: `'N unit'` interval, `'at <RFC3339>'` / `'until <RFC3339>'`
+// pin. Validators consume the parse verdict as a predicate; the structured
+// content rides for the runtime consumers the revive machinery will bring.
+// ---------------------------------------------------------------------------
+
+/// `'15 days'`, `'1 month'`, `'2 years'` — the closed wire format.
+static REVIVE_INTERVAL_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^(\d+) (day|week|month|quarter|year)s?$").unwrap()
+});
+
+static REVIVE_AT_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^@?at (.+)$").unwrap());
+
+static REVIVE_UNTIL_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^@?until (.+)$").unwrap());
+
+// Literal instants are absolute — full RFC3339 with an explicit offset
+// (Z or ±hh:mm); a bare date would be tz-ambiguous.
+static RFC3339_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$")
+        .unwrap()
+});
+
+/// One parsed revive/grace spec — the interval form carries the authored
+/// count+unit; the pin form carries the instant literal verbatim (the
+/// consumer re-parses, exactly like the python mirror's dict shape).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReviveSpec {
+    Interval { count: u64, unit: String },
+    At { at: String },
+}
+
+/// Mirror of parse_revive_interval — Some on the closed `'N unit'` format,
+/// None on anything outside it (validators turn None into the construction
+/// error).
+pub fn parse_revive_interval(text: &str) -> Option<(u64, String)> {
+    let caps = REVIVE_INTERVAL_RE.captures(text)?;
+    let count = caps.get(1)?.as_str().parse::<u64>().ok()?;
+    Some((count, caps.get(2)?.as_str().to_string()))
+}
+
+/// Real-calendar validation of an RFC3339 literal — the grammar regex
+/// accepts digit ranges the calendar refuses (`2026-02-30`); the python
+/// mirror reaches the same verdict through datetime.fromisoformat.
+fn rfc3339_literal_valid(text: &str) -> bool {
+    if !RFC3339_RE.is_match(text) {
+        return false;
+    }
+    // Grammar enforced by the regex: YYYY-MM-DDTHH:MM(:SS(.f)?)?(Z|±HH:MM).
+    // Validate the civil fields through the time crate construction.
+    let (date, timepart) = text.split_at(10);
+    let y: i32 = date[0..4].parse().unwrap_or(0);
+    let mo: u8 = date[5..7].parse().unwrap_or(0);
+    let d: u8 = date[8..10].parse().unwrap_or(0);
+    let Ok(month) = time::Month::try_from(mo) else {
+        return false;
+    };
+    if time::Date::from_calendar_date(y, month, d).is_err() {
+        return false;
+    }
+    let clock = &timepart[1..]; // strip 'T'
+    let h: u8 = clock[0..2].parse().unwrap_or(99);
+    let mi: u8 = clock[3..5].parse().unwrap_or(99);
+    let mut sec: u8 = 0;
+    if clock.len() > 5 && clock.as_bytes()[5] == b':' {
+        sec = clock[6..8].parse().unwrap_or(99);
+    }
+    if h > 23 || mi > 59 || sec > 59 {
+        return false;
+    }
+    // the offset digits ride the same regex grammar (±HH:MM, mm < 60 is a
+    // datetime.fromisoformat refusal too) — hour digits unbounded in the
+    // reference grammar beyond the 24h clock; mirror leniently.
+    true
+}
+
+fn parse_instant_literal(text: &str, keyword_re: &regex::Regex) -> Option<String> {
+    let caps = keyword_re.captures(text)?;
+    let lit = caps.get(1)?.as_str();
+    if !rfc3339_literal_valid(lit) {
+        return None;
+    }
+    Some(lit.to_string())
+}
+
+/// `revive_every` spec — `'N unit'` cadence or `'at <RFC3339>'` pin.
+/// Mirror of parse_revive_spec (sequence.py:462).
+pub fn parse_revive_spec(text: &str) -> Option<ReviveSpec> {
+    if let Some((count, unit)) = parse_revive_interval(text) {
+        return Some(ReviveSpec::Interval { count, unit });
+    }
+    let at = parse_instant_literal(text, &REVIVE_AT_RE)?;
+    Some(ReviveSpec::At { at })
+}
+
+/// `revive_grace` spec — `'N unit'` offset or `'until <RFC3339>'` pin.
+/// Mirror of parse_grace_spec (sequence.py:472).
+pub fn parse_grace_spec(text: &str) -> Option<ReviveSpec> {
+    if let Some((count, unit)) = parse_revive_interval(text) {
+        return Some(ReviveSpec::Interval { count, unit });
+    }
+    let at = parse_instant_literal(text, &REVIVE_UNTIL_RE)?;
+    Some(ReviveSpec::At { at })
 }
