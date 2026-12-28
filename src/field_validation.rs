@@ -1027,7 +1027,7 @@ pub fn check_field_value(
     let mut out: Vec<FieldIssue> = Vec::new();
     macro_rules! at {
         ($code:expr, $message:expr) => {
-            out.push(field_issue(&p, $code, "app.common.validation.not_in_vocab"))
+            out.push(field_issue(&p, $code, &$message))
         };
         ($code:expr, $message:expr, $sub:expr) => {
             out.push(field_issue(&$sub, $code, &$message))
@@ -1042,7 +1042,7 @@ pub fn check_field_value(
         if directive.is_none() {
             at!(
                 "schema_mismatch",
-                "app.common.validation.sequence_directive".to_string()
+                "app.common.validation.sequence_directive"
             );
             return out;
         }
@@ -1273,7 +1273,7 @@ pub fn check_field_value(
             if spec_err == Some("below_min_interval") {
                 at!(
                     "schema_mismatch",
-                    "app.common.validation.schedule_spec_min_interval".to_string()
+                    "app.common.validation.schedule_spec_min_interval"
                 );
             } else if spec_err.is_some() {
                 fmt_fail(&mut out);
@@ -1367,10 +1367,7 @@ pub fn check_field_value(
         && let Ok(re) = Regex::new(pattern)
         && !re.is_match(s)
     {
-        at!(
-            "invalid_string",
-            "app.common.validation.regex_mismatch".to_string()
-        );
+        at!("invalid_string", "app.common.validation.regex_mismatch");
     }
     // authored pattern invalid — config bug, not a value failure
 
@@ -1388,18 +1385,12 @@ pub fn check_field_value(
                 .iter()
                 .all(|e| matches!(e, Value::Str(es) if vocab.get(es).is_some()));
             if !all_in {
-                at!(
-                    "not_in_vocab",
-                    "app.common.validation.not_in_vocab".to_string()
-                );
+                at!("not_in_vocab", "app.common.validation.not_in_vocab");
             }
         } else if let Value::Str(sv) = value
             && vocab.get(sv).is_none()
         {
-            at!(
-                "not_in_vocab",
-                "app.common.validation.not_in_vocab".to_string()
-            );
+            at!("not_in_vocab", "app.common.validation.not_in_vocab");
         }
     }
     out
