@@ -6,6 +6,7 @@ rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/michaelsogos/primebrick-v3-core-rs"
 homepage = "https://docs.primebrick.dev"
+exclude = ["/AGENTS.md", "/Dockerfile", "/deny.toml", "/rust-toolchain.toml", "/scripts/"]
 description = "value model, ext-json codec and crypto primitives of the Primebrick fabric"
 
 # Dependency admission per-slice (plan §8.3) — exact pins only, never ranges.
