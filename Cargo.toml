@@ -1,6 +1,6 @@
 [package]
 name = "primebrick-core"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -33,7 +33,7 @@ base64 = "=0.23.1"
 # the leaf crate of RS-W01, path-pinned inside the fabric workspace (transitive
 # pins committed in Cargo.lock like every other exact pin).
 time = "=0.3.55"
-primebrick-decimal = { path = "../primebrick-decimal-rs", version = "=3.0.0" }
+primebrick-decimal = { path = "../primebrick-decimal-rs", version = "=3.0.1" }
 
 # RS-W52 admission (plan §8.3 register): `regex` carries the format-vocabulary
 # grammars of field_validation (email/url/identifier-family/cron atoms — the
