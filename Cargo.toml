@@ -27,6 +27,15 @@ hmac = "=0.13.0"
 sha2 = "=0.11.3"
 base64 = "=0.23.1"
 
+# RS-W76b admission (plan §8.3 register): ed25519-dalek — the platform signature
+# primitive, RATIFIED BY NAME in the platform decision 2026-12-30 (matrice
+# empirica 7 linguaggi misurata in container reali: rust ed25519-dalek 2.1,
+# schema pinned sig:v1). Pin 2.2.0: the exact version byte-validated against
+# python cryptography and bun webcrypto in the design probes
+# (arch-module-certification §3.6). deterministic RFC 8032 — the cross-language
+# byte-identity the certification chain stands on.
+ed25519-dalek = "=2.2.0"
+
 # RS-W04 admission (plan §8.3 register — candidate pre-approved): `time` carries
 # the OffsetDateTime of the Instant value variant (timestamptz/date/timestamp
 # scope). primebrick-decimal is the semantic Decimal type of the value model —
