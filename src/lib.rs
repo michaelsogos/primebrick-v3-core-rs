@@ -3,6 +3,9 @@
 //! Surfaces land slice-per-slice against the conformance harness — RS-W02
 //! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
+pub mod brick_certification;
+pub mod canonical_json;
+pub mod ed25519;
 pub mod field_crypto;
 pub mod field_validation;
 pub mod generated;
@@ -19,6 +22,17 @@ pub use generated::message_envelope::{
     rewrap_envelope, seal_envelope,
 };
 pub use generated::message_key_provider::derive_message_key;
+
+pub use brick_certification::{
+    SPKI_ED25519_PREFIX, artifact_hash_of_manifest, sign_certificate, sign_enrollment_pop,
+    sign_service_payload, spki_wrap_ed25519, verify_certificate_offline, verify_enrollment_pop,
+    verify_manifest_signature, verify_service_payload_proof,
+};
+pub use canonical_json::canonical_json;
+pub use ed25519::{
+    Ed25519InputError, ed25519_fingerprint_hex, ed25519_public_from_seed, ed25519_sign,
+    ed25519_verify,
+};
 
 /// The unscaled-magnitude type of wire integers is part of the public
 /// surface — re-exported so consumers never need their own pin.
