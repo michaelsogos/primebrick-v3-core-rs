@@ -3,6 +3,7 @@
 //! Surfaces land slice-per-slice against the conformance harness — RS-W02
 //! brings the ext-json codec (conversion of primebrick-v3-core/src/ext-json.ts).
 
+pub mod canonical_json;
 pub mod field_crypto;
 pub mod field_validation;
 pub mod generated;
@@ -19,6 +20,8 @@ pub use generated::message_envelope::{
     rewrap_envelope, seal_envelope,
 };
 pub use generated::message_key_provider::derive_message_key;
+
+pub use canonical_json::canonical_json;
 
 /// The unscaled-magnitude type of wire integers is part of the public
 /// surface — re-exported so consumers never need their own pin.
